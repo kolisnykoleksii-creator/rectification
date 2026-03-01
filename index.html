@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="description" content="Інтерактивна симуляція спрямлення профілю залізничної колії для тягових розрахунків">
+    <title>Спрямлення профілю колії | Тягові розрахунки</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        
+        :root { --primary: #2563eb; --bg-dark: #1e293b; }
+        body { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+        
+        canvas { 
+            display: block; 
+            width: 100%; 
+            height: 100%; 
+            touch-action: none; 
+            background: #f8fafc;
+        }
+
+        /* Стилізація для мобільних пристроїв */
+        @media (max-width: 640px) {
+            .status-card { padding: 0.5rem !important; }
+            .status-label { font-size: 9px !important; }
+            .status-value { font-size: 11px !important; }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen flex flex-col items-center p-2 sm:p-4 lg:p-8">
+
+    <div class="max-w-6xl w-full bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col lg:flex-row border border-slate-200">
+        
+        <!-- Інформаційна панель -->
+        <div class="w-full lg:w-[38%] bg-slate-900 text-slate-200 p-6 md:p-8 flex flex-col">
+            <header>
+                <h1 class="text-2xl md:text-3xl font-bold mb-4 text-blue-400 leading-tight">
+                    Спрямлення профілю та плану колії
+                </h1>
+                <div class="space-y-4 text-sm md:text-base leading-relaxed text-slate-300">
+                    <p><strong class="text-white">Ситуація:</strong> Поїзд вагою 5000 т (довжина ~1 км) долає ділянку з 15 короткими елементами профілю.</p>
+                    <p><strong class="text-white">Проблема:</strong> Алгоритми розрахунків припускають миттєву зміну опору (як у ПР "Визначення опору руху"). Але поїзд довгий: голова вже на підйомі, а хвіст ще на спуску. Це створює похибку.</p>
+                    <p><strong class="text-white">Рішення:</strong> Фіктивна заміна 15 елементів одним еквівалентним ухилом (зі збереженням роботи локомотива).</p>
+                    <p><strong class="text-white">Результат:</strong> Підвищення точності та прискорення обчислень у 15 разів.</p>
+                </div>
+            </header>
+
+            <footer class="mt-8 p-5 bg-slate-800/50 rounded-2xl border border-slate-700 text-[11px] sm:text-xs text-slate-400">
+                <h2 class="font-bold text-blue-300 mb-2 uppercase tracking-wider text-[10px]">Правила Карташова-Павлова:</h2>
+                <ul class="list-disc pl-4 space-y-1.5">
+                    <li>Не спрямляти станції та розрахунковий підйом.</li>
+                    <li>Спрямляти лише близькі за знаком елементи.</li>
+                    <li>Дотримуватись «рівновеликості площ».</li>
+                    <li>Перевірка: <span class="font-mono text-blue-200">Sᵢ ≤ 2000 / Δi</span>.</li>
+                </ul>
+            </footer>
+        </div>
+
+        <!-- Панель симуляції -->
+        <div class="w-full lg:w-[62%] p-5 md:p-8 flex flex-col bg-slate-50 relative">
+            <div class="flex justify-between items-center mb-6">
+                <div class="flex flex-col">
+                    <span class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Візуалізація</span>
+                    <h3 class="text-lg font-bold text-slate-800">Динамічна модель руху</h3>
+                </div>
+                <button id="toggleBtn" class="px-6 py-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-sm font-bold rounded-xl transition-all shadow-lg shadow-blue-200 flex-shrink-0">
+                    Спрямити профіль
+                </button>
+            </div>
+
+            <!-- Canvas Container -->
+            <div class="relative w-full h-64 sm:h-80 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-inner mb-6">
+                <canvas id="simCanvas"></canvas>
+            </div>
+
+            <!-- Статистика (Grid) -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="status-card bg-white p-4 rounded-xl border border-slate-200 shadow-sm transition-all">
+                    <div class="status-label text-[10px] uppercase text-slate-400 font-bold mb-1">Елементів</div>
+                    <div id="elementsCount" class="status-value text-sm sm:text-base font-bold text-red-500">15 шт</div>
+                </div>
+                <div class="status-card bg-white p-4 rounded-xl border border-slate-200 shadow-sm transition-all">
+                    <div class="status-label text-[10px] uppercase text-slate-500 font-bold mb-1">Навантаження</div>
+                    <div id="cpuLoad" class="status-value text-sm sm:text-base font-bold text-red-500">98%</div>
+                </div>
+                <div class="status-card bg-white p-4 rounded-xl border border-slate-200 shadow-sm transition-all">
+                    <div class="status-label text-[10px] uppercase text-slate-500 font-bold mb-1">Точність</div>
+                    <div id="accuracyStatus" class="status-value text-[11px] sm:text-xs font-bold text-slate-700">Низька</div>
+                </div>
+                <div class="status-card bg-white p-4 rounded-xl border border-slate-200 shadow-sm transition-all">
+                    <div class="status-label text-[10px] uppercase text-slate-500 font-bold mb-1">Обчислення</div>
+                    <div id="speedStatus" class="status-value text-[11px] sm:text-xs font-bold text-slate-700">Повільно</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false }); // Оптимізація для GitHub/Mobile
+        const toggleBtn = document.getElementById('toggleBtn');
+        
+        let isStraightened = false;
+        let trainX = -150;
+        let trainSpeed = 0.7;
+        let bumpyPoints = [];
+        let straightPoints = [];
+        let animationId;
+
+        function resize() {
+            const rect = canvas.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.scale(dpr, dpr);
+            initPoints(rect.width, rect.height);
+        }
+
+        function generateBumpyProfile(width, height) {
+            const points = [];
+            const segments = 15;
+            const segmentWidth = width / segments;
+            // Розширення для плавного заїзду/виїзду
+            for (let i = -10; i <= 30; i++) {
+                let x = i * segmentWidth;
+                let baseY = height * 0.7 - ((height * 0.4) / segments) * i;
+                let bump = Math.sin(i * 1.2) * (height * 0.06) + (Math.random() * 4 - 2);
+                points.push({ x: x, y: baseY + bump });
+            }
+            return points;
+        }
+
+        function initPoints(w, h) {
+            bumpyPoints = generateBumpyProfile(w, h);
+            straightPoints = [
+                { x: bumpyPoints[0].x, y: bumpyPoints[0].y },
+                { x: bumpyPoints[bumpyPoints.length - 1].x, y: bumpyPoints[bumpyPoints.length - 1].y }
+            ];
+        }
+
+        function getY(x, points) {
+            if (x <= points[0].x) return points[0].y;
+            if (x >= points[points.length - 1].x) return points[points.length - 1].y;
+            for (let i = 0; i < points.length - 1; i++) {
+                if (x >= points[i].x && x <= points[i+1].x) {
+                    const t = (x - points[i].x) / (points[i+1].x - points[i].x);
+                    return points[i].y + t * (points[i+1].y - points[i].y);
+                }
+            }
+            return points[0].y;
+        }
+
+        function draw() {
+            const w = canvas.width / (window.devicePixelRatio || 1);
+            const h = canvas.height / (window.devicePixelRatio || 1);
+            
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, w, h);
+
+            // Grid
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 1;
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '9px Inter';
+            for(let i=0; i < w + 100; i+=40) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, h); ctx.stroke();
+                if (i % 80 === 0) ctx.fillText((i / 40) * 100 + 'м', i + 2, h - 8);
+            }
+
+            const currentPoints = isStraightened ? straightPoints : bumpyPoints;
+
+            // Ground & Line
+            ctx.beginPath();
+            ctx.moveTo(currentPoints[0].x, currentPoints[0].y);
+            for (let p of currentPoints) ctx.lineTo(p.x, p.y);
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Train
+            const numCars = 16;
+            const carLen = w * 0.035 > 22 ? 22 : w * 0.035; // Адаптивний розмір
+            const carSpace = 4;
+            const totalLen = (carLen + carSpace) * numCars;
+
+            for (let i = 0; i < numCars; i++) {
+                let fX = trainX - i * (carLen + carSpace);
+                let bX = fX - carLen;
+                let fY = getY(fX, currentPoints);
+                let bY = getY(bX, currentPoints);
+                let angle = Math.atan2(fY - bY, fX - bX);
+                let dist = Math.hypot(fX - bX, fY - bY);
+
+                ctx.save();
+                ctx.translate(bX, bY);
+                ctx.rotate(angle);
+                ctx.fillStyle = i === 0 ? '#2563eb' : '#f97316';
+                ctx.fillRect(0, -10, dist, 8);
+                ctx.fillStyle = '#1e293b';
+                ctx.beginPath(); ctx.arc(3, -1.5, 2, 0, 7); ctx.fill();
+                ctx.beginPath(); ctx.arc(dist-3, -1.5, 2, 0, 7); ctx.fill();
+                ctx.restore();
+
+                if (!isStraightened && fX > 0 && fX < w && i % 4 === 0) {
+                    ctx.fillStyle = '#ef4444';
+                    ctx.font = '8px Arial';
+                    ctx.fillText('R' + i, fX - 8, fY - 18);
+                }
+            }
+
+            if (isStraightened && trainX > totalLen/2 && trainX < w + 50) {
+                ctx.fillStyle = '#16a34a';
+                ctx.font = 'bold 11px Inter';
+                ctx.textAlign = 'center';
+                ctx.fillText('∑ Опір = Const', trainX - totalLen/2, getY(trainX - totalLen/2, currentPoints) - 25);
+            }
+
+            trainX += trainSpeed;
+            if (trainX > w + totalLen + 200) trainX = -150;
+
+            animationId = requestAnimationFrame(draw);
+        }
+
+        toggleBtn.addEventListener('click', () => {
+            isStraightened = !isStraightened;
+            toggleBtn.textContent = isStraightened ? 'Відновити дійсний' : 'Спрямити профіль';
+            toggleBtn.className = isStraightened 
+                ? "px-6 py-3 bg-slate-600 hover:bg-slate-700 text-white text-sm font-bold rounded-xl transition-all shadow-lg flex-shrink-0"
+                : "px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-all shadow-lg shadow-blue-200 flex-shrink-0";
+            
+            const config = isStraightened 
+                ? { count: '1 шт', cpu: '5%', acc: 'Висока', speed: 'Миттєво', color: 'text-green-600' }
+                : { count: '15 шт', cpu: '98%', acc: 'Низька', speed: 'Повільно', color: 'text-red-500' };
+
+            const update = (id, val, color) => {
+                const el = document.getElementById(id);
+                el.textContent = val;
+                el.className = `status-value text-sm sm:text-base font-bold ${color}`;
+            };
+
+            update('elementsCount', config.count, config.color);
+            update('cpuLoad', config.cpu, config.color);
+            document.getElementById('accuracyStatus').textContent = config.acc;
+            document.getElementById('speedStatus').textContent = config.speed;
+        });
+
+        window.addEventListener('resize', resize);
+        
+        // Початковий запуск
+        resize();
+        draw();
+
+    </script>
+</body>
+</html>
